@@ -2,6 +2,8 @@
 
 **Adversarial Multi-Agent Verification & Tool-Use Simulation Arena**
 
+[Launch Live Interactive Arena](https://gaurav06poddar.github.io/swarm-arena/)
+
 <div align="center">
   <img src="./assets/swarm-arena-live.svg" alt="SwarmArena Animated Multi-Agent Verification Mesh" width="100%" />
 </div>
