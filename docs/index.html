@@ -3,88 +3,130 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>SwarmArena — Multi-Agent Verification Simulator</title>
+  <title>SwarmArena — Adversarial Multi-Agent Simulator</title>
   <style>
     :root { --bg:#050811; --panel:#0b1222; --border:#1e293b; --cyan:#00f0ff; --green:#10b981; --amber:#f59e0b; --text:#f8fafc; --muted:#94a3b8; }
     * { box-sizing:border-box; }
-    body { margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; justify-content:center; padding:24px; }
-    .shell { width:min(1040px,100%); background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:20px; }
-    header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px; }
-    h1 { margin:0; font-size:1.3rem; }
-    button { background:#0f172a; color:var(--text); border:1px solid rgba(0,240,255,0.4); border-radius:8px; padding:7px 14px; cursor:pointer; }
-    canvas { width:100%; height:420px; display:block; background:#04070f; border-radius:12px; border:1px solid #162033; }
-    .log { margin-top:10px; font-family:ui-monospace,monospace; font-size:0.82rem; color:var(--muted); }
+    body { margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; justify-content:center; padding:20px; }
+    .shell { width:min(1100px,100%); background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:18px; }
+    header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
+    h1 { margin:0; font-size:1.25rem; }
+    .controls { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    select, button, input[type="range"] { background:#0f172a; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 11px; font-size:0.83rem; }
+    button { cursor:pointer; border-color:rgba(0,240,255,0.45); }
+    button:hover { border-color:var(--cyan); }
+    canvas { width:100%; height:440px; display:block; background:#04070f; border-radius:12px; border:1px solid #162033; }
+    .hud { margin-top:10px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-family:ui-monospace,monospace; font-size:0.8rem; color:var(--muted); }
+    .log { color:var(--cyan); }
   </style>
 </head>
 <body>
   <div class="shell">
     <header>
       <h1>SwarmArena <span style="color:var(--cyan);font-weight:400;">• Adversarial Multi-Agent Mesh</span></h1>
-      <div>
+      <div class="controls">
+        <select id="scenSel">
+          <option value="security">AST Sandbox Hardening</option>
+          <option value="pp_race">PP Executor Pause Guard</option>
+          <option value="spec_dec">EAGLE3 Grammar Masking</option>
+        </select>
+        <label>Speed <input id="spd" type="range" min="0.5" max="3" step="0.5" value="1.5" /></label>
         <button id="stepBtn">Next Handoff</button>
         <button id="autoBtn">Auto: ON</button>
       </div>
     </header>
     <canvas id="cv"></canvas>
-    <div class="log" id="log">Initializing multi-agent verification mesh...</div>
+    <div class="hud">
+      <span id="log" class="log">Ready</span>
+      <span id="stats">Click any agent node to inspect • Convergence: 98%</span>
+    </div>
   </div>
 <script>
+const scenarios = {
+  security: [
+    { s:0, d:1, ch:"query_plan", ok:true, msg:"Scope CWE-95 AST sandbox & eval rules" },
+    { s:1, d:2, ch:"grounded_ctx", ok:true, msg:"SymPy parse_expr injection surface mapped" },
+    { s:2, d:3, ch:"patch_v1", ok:false, msg:"Synthesizer proposes AST BinOp/Call whitelist" },
+    { s:3, d:2, ch:"reject_edge", ok:false, msg:"CRITIC CATCH: __subclasses__ attr chain bypassed" },
+    { s:2, d:4, ch:"patch_v2", ok:true, msg:"Strict AST node whitelist + 12 adversarial tests" },
+    { s:4, d:0, ch:"verified_ok", ok:true, msg:"Verified: 12/12 payloads blocked (0.98)" }
+  ],
+  pp_race: [
+    { s:0, d:1, ch:"trace_pp", ok:true, msg:"Compare _executor_loop_pp vs _executor_loop" },
+    { s:1, d:2, ch:"v1_pause", ok:true, msg:"Found missing V1 scheduled_batch.paused_requests" },
+    { s:2, d:3, ch:"patch_v1", ok:false, msg:"Add _terminate_requests + _pause_requests" },
+    { s:3, d:2, ch:"reject_mm", ok:false, msg:"CRITIC CATCH: verify microbatch lifetime guard" },
+    { s:2, d:4, ch:"patch_v2", ok:true, msg:"Add PP V1 pause path + regression test" },
+    { s:4, d:0, ch:"verified_ok", ok:true, msg:"Verified: py_compile & pytest passed (0.96)" }
+  ],
+  spec_dec: [
+    { s:0, d:1, ch:"audit_mask", ok:true, msg:"Inspect EAGLE3 dynamic-tree grammar bitmask" },
+    { s:1, d:2, ch:"bitmask_spec", ok:true, msg:"Map token vocabulary alignment" },
+    { s:2, d:3, ch:"patch_v1", ok:false, msg:"Apply grammar mask before draft sampling" },
+    { s:3, d:2, ch:"reject_eos", ok:false, msg:"CRITIC CATCH: EOS masked on empty stop state" },
+    { s:2, d:4, ch:"patch_v2", ok:true, msg:"Preserve EOS + grammar mask constraints" },
+    { s:4, d:0, ch:"verified_ok", ok:true, msg:"Verified: grammar acceptance 100% (0.97)" }
+  ]
+};
 const nodes = [
-  { id:"planner", label:"Planner", x:0.15, y:0.50, c:"#00f0ff" },
-  { id:"researcher", label:"RAG Scout", x:0.38, y:0.26, c:"#38bdf8" },
-  { id:"coder", label:"Synthesizer", x:0.62, y:0.26, c:"#a855f7" },
-  { id:"critic", label:"Adversarial Critic", x:0.62, y:0.74, c:"#f59e0b" },
-  { id:"verifier", label:"AST & Test Gate", x:0.85, y:0.50, c:"#10b981" }
+  { id:"planner", label:"Planner", x:0.15, y:0.50, c:"#00f0ff", tok:410 },
+  { id:"researcher", label:"RAG Scout", x:0.38, y:0.25, c:"#38bdf8", tok:820 },
+  { id:"coder", label:"Synthesizer", x:0.62, y:0.25, c:"#a855f7", tok:1340 },
+  { id:"critic", label:"Adversarial Critic", x:0.62, y:0.75, c:"#f59e0b", tok:690 },
+  { id:"verifier", label:"AST & Test Gate", x:0.85, y:0.50, c:"#10b981", tok:280 }
 ];
-const edges = [
-  { s:0, d:1, msg:"query_plan -> retrieve context", ok:true },
-  { s:1, d:2, msg:"grounded_ctx -> synthesize patch_v1", ok:true },
-  { s:2, d:3, msg:"patch_v1 -> adversarial check", ok:false },
-  { s:3, d:2, msg:"CRITIC CATCH: edge-case guard missing", ok:false },
-  { s:2, d:4, msg:"patch_v2 -> AST + pytest verification", ok:true },
-  { s:4, d:0, msg:"verified_ok (score=0.98)", ok:true }
-];
-const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), logEl = document.getElementById("log");
-let idx = 0, prog = 0, auto = true;
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const scenSel = document.getElementById("scenSel"), spd = document.getElementById("spd");
+const logEl = document.getElementById("log"), statsEl = document.getElementById("stats");
+let idx = 0, prog = 0, auto = true, selectedNode = -1;
+
 function resize() { const r = cv.getBoundingClientRect(); cv.width = r.width * devicePixelRatio; cv.height = r.height * devicePixelRatio; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); }
 window.addEventListener("resize", resize); resize();
-document.getElementById("stepBtn").onclick = () => { idx = (idx + 1) % edges.length; prog = 0; };
+
+scenSel.onchange = () => { idx = 0; prog = 0; };
+document.getElementById("stepBtn").onclick = () => { idx = (idx + 1) % scenarios[scenSel.value].length; prog = 0; };
 document.getElementById("autoBtn").onclick = (e) => { auto = !auto; e.target.textContent = `Auto: ${auto ? "ON" : "OFF"}`; };
+cv.onclick = (e) => {
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  selectedNode = -1;
+  nodes.forEach((n, ni) => { if (Math.abs(mx - n.x * r.width) < 75 && Math.abs(my - n.y * r.height) < 28) selectedNode = ni; });
+};
 
 function frame() {
-  if (auto) { prog += 0.018; if (prog >= 1) { prog = 0; idx = (idx + 1) % edges.length; } }
+  const edges = scenarios[scenSel.value];
+  if (auto) { prog += 0.015 * +spd.value; if (prog >= 1) { prog = 0; idx = (idx + 1) % edges.length; } }
   const w = cv.clientWidth, h = cv.clientHeight;
   ctx.clearRect(0,0,w,h);
   const cur = edges[idx];
-  logEl.textContent = `[Round ${idx + 1}/${edges.length}] ${cur.msg}`;
+  logEl.textContent = `[Round ${idx + 1}/${edges.length}] ${cur.ch}: ${cur.msg}`;
+  statsEl.textContent = selectedNode >= 0
+    ? `Selected: ${nodes[selectedNode].label} (${nodes[selectedNode].tok} tokens)`
+    : `Total Swarm Tokens: 3,540 • Critic Catches: 2 • Click any node to inspect`;
 
   edges.forEach((e, i) => {
     const a = nodes[e.s], b = nodes[e.d];
     const ax = a.x * w, ay = a.y * h, bx = b.x * w, by = b.y * h;
     const mx = (ax + bx) / 2, my = (ay + by) / 2 + (i % 2 === 0 ? -28 : 28);
     ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(mx, my, bx, by);
-    ctx.strokeStyle = i === idx ? (e.ok ? "#10b981" : "#f59e0b") : "rgba(148,163,184,0.22)";
-    ctx.lineWidth = i === idx ? 2.6 : 1.2;
-    ctx.setLineDash(e.ok ? [] : [6, 5]);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.strokeStyle = i === idx ? (e.ok ? "#10b981" : "#f59e0b") : "rgba(148,163,184,0.20)";
+    ctx.lineWidth = i === idx ? 2.6 : 1.1;
+    ctx.setLineDash(e.ok ? [] : [6, 5]); ctx.stroke(); ctx.setLineDash([]);
     if (i === idx) {
-      const u = 1 - prog;
-      const px = u*u*ax + 2*u*prog*mx + prog*prog*bx;
-      const py = u*u*ay + 2*u*prog*my + prog*prog*by;
-      ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2);
+      const u = 1 - prog, px = u*u*ax + 2*u*prog*mx + prog*prog*bx, py = u*u*ay + 2*u*prog*my + prog*prog*by;
+      ctx.beginPath(); ctx.arc(px, py, 6.5, 0, Math.PI * 2);
       ctx.fillStyle = e.ok ? "#10b981" : "#f59e0b"; ctx.fill();
     }
   });
 
   nodes.forEach((n, ni) => {
-    const nx = n.x * w, ny = n.y * h, active = ni === cur.s || ni === cur.d;
+    const nx = n.x * w, ny = n.y * h, active = ni === cur.s || ni === cur.d || ni === selectedNode;
     ctx.fillStyle = active ? "#111c36" : "#0b1326";
-    ctx.strokeStyle = n.c;
-    ctx.lineWidth = active ? 2.2 : 1.3;
-    ctx.beginPath(); ctx.roundRect(nx - 72, ny - 26, 144, 52, 11); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = n.c; ctx.lineWidth = active ? 2.4 : 1.3;
+    ctx.beginPath(); ctx.roundRect(nx - 74, ny - 27, 148, 54, 11); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#f8fafc"; ctx.font = "bold 13px system-ui, sans-serif"; ctx.textAlign = "center";
-    ctx.fillText(n.label, nx, ny + 4);
+    ctx.fillText(n.label, nx, ny - 2);
+    ctx.fillStyle = "#94a3b8"; ctx.font = "10px ui-monospace, monospace";
+    ctx.fillText(`${n.tok} tok`, nx, ny + 15);
   });
   requestAnimationFrame(frame);
 }
